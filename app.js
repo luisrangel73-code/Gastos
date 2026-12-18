@@ -2,7 +2,7 @@ import { CONFIG } from './config.js';
 import * as drive from './drive.js';
 import { putPending, deletePending, allPending } from './store.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.2.0';
 const $ = (id) => document.getElementById(id);
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -261,9 +261,31 @@ async function sync(interactive) {
   }
 }
 
+// La sesión de Google dura 1 hora. Para renovarla el navegador exige un toque del
+// usuario, así que aprovechamos el primer toque en la app (o el botón Guardar)
+// cuando hay gastos pendientes y la sesión ha caducado. Si ya se dio permiso antes,
+// la ventana de Google se abre y se cierra sola y la subida sigue automáticamente.
+let pendingCount = 0;
+let lastAutoRenewFail = 0;
+const AUTO_RENEW_PAUSE = 10 * 60_000; // tras un fallo o cancelación, no insistir en 10 min
+
+function autoRenewOnTap(e) {
+  if (!clientId() || !navigator.onLine || drive.hasValidToken() || !drive.hasConsented()) return;
+  if (Date.now() - lastAutoRenewFail < AUTO_RENEW_PAUSE) return;
+  const onSave = !!e.target.closest?.('#saveBtn');
+  if (!pendingCount && !onSave) return;
+  // El chip de sincronización ya gestiona su propio inicio de sesión.
+  if (e.target.closest?.('#syncChip, #settingsDlg')) return;
+  // Debe llamarse ya, dentro del toque, sin esperas previas.
+  drive.getToken(true)
+    .then(() => sync(false))
+    .catch(() => { lastAutoRenewFail = Date.now(); updateSyncChip(); });
+}
+
 async function updateSyncChip() {
   const chip = $('syncChip');
   const n = (await allPending()).length;
+  pendingCount = n;
   chip.classList.toggle('warn', n > 0 || !drive.hasValidToken());
   if (syncing) chip.textContent = 'Subiendo…';
   else if (!clientId()) chip.textContent = 'Configurar';
@@ -482,6 +504,7 @@ function init() {
     sync(true);
   };
 
+  document.addEventListener('click', autoRenewOnTap, true);
   window.addEventListener('online', () => sync(false));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
