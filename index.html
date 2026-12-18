@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gastos compartidos</title>
+  <meta name="description" content="Registro de gastos de varias personas con foto, guardado en Google Drive por meses.">
+  <meta name="theme-color" content="#0f766e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Gastos</h1>
+    <button id="syncChip" class="chip" type="button" title="Estado de sincronización">…</button>
+    <button id="settingsBtn" class="icon-btn" type="button" aria-label="Ajustes">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5L19.4 13ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z" transform="translate(-1 0)"/></svg>
+    </button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="nuevo" role="tab" type="button">Nuevo gasto</button>
+    <button class="tab" data-tab="historial" role="tab" type="button">Historial</button>
+  </nav>
+
+  <main>
+    <!-- NUEVO GASTO -->
+    <section id="tab-nuevo" class="panel">
+      <form id="gastoForm" autocomplete="off" novalidate>
+        <label class="field-label">Persona</label>
+        <div id="peopleChips" class="chips" role="radiogroup"></div>
+
+        <label class="field-label" for="concepto">Concepto</label>
+        <input id="concepto" name="concepto" type="text" maxlength="200" placeholder="Ej.: Compra supermercado" required>
+
+        <div class="row">
+          <div class="col">
+            <label class="field-label" for="importe">Importe (€)</label>
+            <input id="importe" name="importe" type="text" inputmode="decimal" placeholder="0,00" required>
+          </div>
+          <div class="col">
+            <label class="field-label" for="fecha">Fecha</label>
+            <input id="fecha" name="fecha" type="date" required>
+          </div>
+        </div>
+
+        <label class="field-label">Foto / captura <span class="muted">(con foto, el resto de campos es opcional)</span></label>
+        <div class="attach-actions">
+          <button id="cameraBtn" type="button" class="btn secondary">📷 Cámara</button>
+          <button id="galleryBtn" type="button" class="btn secondary">🖼️ Galería / archivo</button>
+        </div>
+        <p id="pasteHint" class="muted small hidden">También puedes pegar una captura con <kbd>Ctrl</kbd>+<kbd>V</kbd> o arrastrar una imagen aquí.</p>
+        <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden>
+        <input id="galleryInput" type="file" accept="image/*,application/pdf" multiple hidden>
+        <div id="thumbs" class="thumbs"></div>
+
+        <p id="formError" class="error" role="alert"></p>
+        <button id="saveBtn" type="submit" class="btn primary big">Guardar gasto</button>
+      </form>
+    </section>
+
+    <!-- HISTORIAL -->
+    <section id="tab-historial" class="panel hidden">
+      <div class="row center">
+        <button id="prevMonth" class="icon-btn" type="button" aria-label="Mes anterior">‹</button>
+        <strong id="monthLabel" class="month-label"></strong>
+        <button id="nextMonth" class="icon-btn" type="button" aria-label="Mes siguiente">›</button>
+        <button id="reloadHist" class="icon-btn" type="button" aria-label="Recargar">⟳</button>
+      </div>
+      <div id="totals" class="totals"></div>
+      <ul id="histList" class="hist-list"></ul>
+      <p id="histMsg" class="muted center-text"></p>
+    </section>
+  </main>
+
+  <!-- AJUSTES -->
+  <dialog id="settingsDlg">
+    <form method="dialog" class="dlg">
+      <h2>Ajustes</h2>
+      <div id="accountBox" class="account-box"></div>
+
+      <label class="field-label" for="peopleInput">Personas (una por línea)</label>
+      <textarea id="peopleInput" rows="5"></textarea>
+      <p class="muted small">La lista se comparte entre todos los dispositivos a través de Drive.</p>
+
+      <details>
+        <summary>Avanzado</summary>
+        <label class="field-label" for="clientIdInput">ID de cliente OAuth de Google</label>
+        <input id="clientIdInput" type="text" placeholder="xxxx.apps.googleusercontent.com">
+        <p class="muted small">Solo si no está puesto en <code>config.js</code>. Se guarda en este dispositivo.</p>
+      </details>
+
+      <div class="dlg-actions">
+        <button value="cancel" class="btn secondary" type="submit">Cerrar</button>
+        <button id="saveSettings" value="ok" class="btn primary" type="submit">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- CÁMARA (escritorio) -->
+  <dialog id="cameraDlg" class="camera-dlg">
+    <div class="dlg">
+      <video id="video" autoplay playsinline muted></video>
+      <div class="dlg-actions">
+        <button id="camCancel" class="btn secondary" type="button">Cancelar</button>
+        <button id="camShot" class="btn primary" type="button">Hacer foto</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
