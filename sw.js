@@ -1,6 +1,6 @@
 // Service worker: permite abrir la app sin conexión y recibir capturas
 // compartidas desde Android ("Compartir" → Gastos).
-const VERSION = 'gastos-v1.1.0';
+const VERSION = 'gastos-v1.2.0';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'drive.js', 'store.js', 'config.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
