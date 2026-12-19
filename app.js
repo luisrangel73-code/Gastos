@@ -2,7 +2,7 @@ import { CONFIG } from './config.js';
 import * as drive from './drive.js';
 import { putPending, deletePending, allPending } from './store.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const $ = (id) => document.getElementById(id);
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -208,25 +208,47 @@ async function onSubmit(e) {
 }
 
 // ---------- sincronización ----------
+// Solo puede haber una subida a la vez. El candado se toma al instante, antes de
+// cualquier espera: si no, dos llamadas casi simultáneas (p. ej. el toque en Guardar
+// renueva la sesión y el propio Guardar lanza otra subida) pasaban las dos la
+// comprobación y subían el mismo gasto dos veces.
 let syncing = false;
+let syncAgain = false;
 async function sync(interactive) {
-  if (syncing) return;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  try {
+    do {
+      syncAgain = false;
+      await syncOnce(interactive);
+    } while (syncAgain);
+  } finally {
+    syncing = false;
+    await updateSyncChip();
+  }
+}
+
+async function syncOnce(interactive) {
   const items = await allPending();
-  if (!items.length) { await updateSyncChip(); return; }
-  if (!navigator.onLine) { await updateSyncChip(); return; }
+  if (!items.length) return;
+  if (!navigator.onLine) return;
   try { await drive.getToken(interactive); } catch (e) {
     if (interactive && e.message !== 'NEED_LOGIN') toast(e.message);
-    await updateSyncChip(); return;
+    return;
   }
-  syncing = true;
   await updateSyncChip();
   let ok = 0;
   try {
     const rootId = await drive.ensureFolder(CONFIG.ROOT_FOLDER, 'root');
     for (const item of items) {
       const monthId = await drive.ensureFolder(item.record.fecha.slice(0, 7), rootId);
+      // Lo que ya esté en Drive con este id no se vuelve a subir (por si una subida
+      // anterior se cortó después de crear el archivo).
+      const enDrive = new Set((await drive.listFiles(
+        `'${monthId}' in parents and trashed=false and ${drive.byAppProperty('gastoId', item.id)}`, 'id,name',
+      )).map((x) => x.name));
       for (const f of item.files) {
-        if (item.done[f.name]) continue;
+        if (item.done[f.name] || enDrive.has(f.name)) continue;
         const res = await drive.uploadFile({
           name: f.name, mimeType: f.type, parentId: monthId, blob: f.blob,
           appProperties: { gastoId: item.id, tipo: 'adjunto' },
@@ -235,7 +257,7 @@ async function sync(interactive) {
         await putPending(item); // progreso guardado: no se duplica si se corta
       }
       const r = item.record;
-      await drive.uploadFile({
+      if (!enDrive.has(`${item.base}.json`)) await drive.uploadFile({
         name: `${item.base}.json`, mimeType: 'application/json', parentId: monthId,
         blob: new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' }),
         appProperties: {
@@ -252,8 +274,6 @@ async function sync(interactive) {
     if (e.message === 'NEED_LOGIN') { if (interactive) toast('Vuelve a conectar con Google.'); }
     else toast('Error al subir: ' + e.message, 5000);
   } finally {
-    syncing = false;
-    await updateSyncChip();
     if (ok) {
       toast(`${ok} gasto(s) subidos a Drive ✔`);
       if (!$('tab-historial').classList.contains('hidden')) loadHistory();
