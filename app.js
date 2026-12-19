@@ -2,7 +2,7 @@ import { CONFIG } from './config.js';
 import * as drive from './drive.js';
 import { putPending, deletePending, allPending } from './store.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const $ = (id) => document.getElementById(id);
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -270,6 +270,8 @@ let lastAutoRenewFail = 0;
 const AUTO_RENEW_PAUSE = 10 * 60_000; // tras un fallo o cancelación, no insistir en 10 min
 
 function autoRenewOnTap(e) {
+  // En modo sin ventana renovar saca la página a Google: solo al tocar el chip o Conectar.
+  if (drive.usesRedirect()) return;
   if (!clientId() || !navigator.onLine || drive.hasValidToken() || !drive.hasConsented()) return;
   if (Date.now() - lastAutoRenewFail < AUTO_RENEW_PAUSE) return;
   const onSave = !!e.target.closest?.('#saveBtn');
@@ -428,12 +430,18 @@ function openSettings() {
   $('peopleInput').value = people.join('\n');
   $('clientIdInput').value = clientId();
   $('clientIdInput').disabled = !!CONFIG.CLIENT_ID;
+  $('redirectMode').checked = drive.usesRedirect();
+  $('redirectUri').textContent = drive.redirectUri();
   renderAccount();
   $('settingsDlg').showModal();
 }
 async function onSettingsClose() {
   if ($('settingsDlg').returnValue !== 'ok') return;
   await saveClientIdFromInput();
+  if ($('redirectMode').checked !== drive.usesRedirect()) {
+    drive.setRedirectMode($('redirectMode').checked);
+    if (clientId()) await drive.initAuth(clientId()).catch((e) => toast(e.message));
+  }
   const list = $('peopleInput').value.split('\n').map((s) => s.trim()).filter(Boolean);
   const unique = [...new Set(list)];
   if (unique.length && unique.join('|') !== people.join('|')) {
@@ -513,10 +521,15 @@ function init() {
     sync(false);
   });
 
+  // Vuelta de Google en el modo sin ventana (#access_token=... en la dirección).
+  const back = drive.consumeRedirectResult();
   if (clientId()) {
+    if (back?.retry) { drive.initAuth(clientId()).then(() => drive.redirectLoginNow(false)); return; }
     drive.initAuth(clientId()).then(() => { if (drive.hasValidToken()) syncPeopleFromDrive(); })
       .catch((e) => console.warn(e));
   }
+  if (back?.ok) toast('Conectado a Google Drive ✔');
+  else if (back?.error) toast(back.error, 5000);
   updateSyncChip();
   sync(false);
 
