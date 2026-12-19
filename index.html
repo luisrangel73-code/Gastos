@@ -91,6 +91,8 @@
         <label class="field-label" for="clientIdInput">ID de cliente OAuth de Google</label>
         <input id="clientIdInput" type="text" placeholder="xxxx.apps.googleusercontent.com">
         <p class="muted small">Solo si no está puesto en <code>config.js</code>. Se guarda en este dispositivo.</p>
+        <label class="check"><input id="redirectMode" type="checkbox"> Iniciar sesión sin ventana emergente</label>
+        <p class="muted small">Para navegadores donde la ventana de Google da error (Firefox se activa solo). La app se va a Google y vuelve. Requiere esta dirección en "URIs de redirección autorizados" del ID de cliente: <code id="redirectUri"></code></p>
       </details>
 
       <div class="dlg-actions">

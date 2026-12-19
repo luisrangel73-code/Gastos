@@ -146,3 +146,5 @@ summary { cursor: pointer; color: var(--muted); }
 }
 .toast.show { transform: translateX(-50%) translateY(0); }
 kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; font-size: 12px; }
+.check { display: flex; align-items: center; gap: .5rem; margin-top: .75rem; font-size: .95rem; }
+.check input { width: auto; }

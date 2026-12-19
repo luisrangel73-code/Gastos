@@ -8,9 +8,15 @@ const FOLDERS_KEY = 'gastos.folders';
 // Marca que este dispositivo ya dio permiso alguna vez: permite renovar la sesión
 // sin preguntar (la ventana de Google se abre y se cierra sola).
 const CONSENT_KEY = 'gastos.consented';
+// Modo "sin ventana": la página entera va a Google y vuelve (para navegadores donde
+// la ventana emergente de Google falla, como Firefox con la app instalada).
+const MODE_KEY = 'gastos.authRedirect';
+const STATE_KEY = 'gastos.authState';
+const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 
 let tokenClient = null;
 let pending = null; // promesa de token en curso
+let clientIdUsed = '';
 
 function loadToken() {
   try {
@@ -40,7 +46,9 @@ export function signOut() {
   try {
     localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(FOLDERS_KEY); localStorage.removeItem(CONSENT_KEY);
   } catch {}
-  if (t && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(t, () => {});
+  if (!t) return;
+  if (window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(t, () => {});
+  else fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(t)}`, { method: 'POST' }).catch(() => {});
 }
 
 function waitForGis() {
@@ -54,7 +62,68 @@ function waitForGis() {
   });
 }
 
+// ---------- modo sin ventana (redirección) ----------
+const isFirefox = /Firefox|FxiOS/i.test(navigator.userAgent);
+
+export function redirectModeSetting() {
+  try { return localStorage.getItem(MODE_KEY); } catch { return null; } // '1', '0' o null (automático)
+}
+export function setRedirectMode(on) {
+  try { localStorage.setItem(MODE_KEY, on ? '1' : '0'); } catch {}
+}
+export function usesRedirect() {
+  const v = redirectModeSetting();
+  return v === null ? isFirefox : v === '1';
+}
+
+// Dirección a la que Google devuelve: la carpeta de la app, sin ?parámetros ni #.
+// Debe estar en "URIs de redirección autorizados" del ID de cliente en Google Cloud.
+export function redirectUri() {
+  return new URL('./', location.href).href;
+}
+
+function startRedirect(silent) {
+  const state = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  try { localStorage.setItem(STATE_KEY, JSON.stringify({ state, silent })); } catch {}
+  const params = new URLSearchParams({
+    client_id: clientIdUsed, redirect_uri: redirectUri(), response_type: 'token',
+    scope: SCOPE, include_granted_scopes: 'true', state,
+  });
+  if (silent) params.set('prompt', 'none');
+  location.assign(`${AUTH_URL}?${params}`);
+}
+
+// Al volver de Google, lee el token de la dirección (#access_token=...) y la limpia.
+// Devuelve null si no se volvía de Google, {ok:true} o {ok:false, error}.
+export function consumeRedirectResult() {
+  const hash = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+  const h = new URLSearchParams(hash);
+  if (!h.has('access_token') && !h.has('error')) return null;
+  history.replaceState(null, '', location.pathname + location.search);
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STATE_KEY) || 'null'); localStorage.removeItem(STATE_KEY); } catch {}
+  if (!saved || saved.state !== h.get('state')) return { ok: false, error: 'Respuesta de Google no válida; vuelve a conectar.' };
+  const error = h.get('error');
+  if (error) {
+    // La renovación silenciosa necesita elegir cuenta o dar permiso: repetir mostrando Google.
+    if (saved.silent && ['interaction_required', 'login_required', 'consent_required', 'account_selection_required'].includes(error)) {
+      return { ok: false, retry: true };
+    }
+    return { ok: false, error: error === 'access_denied' ? 'Inicio de sesión cancelado' : `Google: ${error}` };
+  }
+  saveToken(h.get('access_token'), Number(h.get('expires_in')) || 3600);
+  try { localStorage.setItem(CONSENT_KEY, '1'); } catch {}
+  return { ok: true };
+}
+
+export function redirectLoginNow(silent) {
+  if (!clientIdUsed) throw new Error('Falta el ID de cliente de Google (Ajustes)');
+  startRedirect(silent);
+}
+
 export async function initAuth(clientId) {
+  clientIdUsed = clientId;
+  if (usesRedirect()) return; // no hace falta la librería de Google
   await waitForGis();
   tokenClient = google.accounts.oauth2.initTokenClient({
     client_id: clientId,
@@ -71,6 +140,11 @@ export function getToken(interactive = false) {
   if (t) return Promise.resolve(t);
   if (pending) return pending; // ya hay una renovación en curso: esperarla
   if (!interactive) return Promise.reject(new Error('NEED_LOGIN'));
+  if (usesRedirect()) {
+    if (!clientIdUsed) return Promise.reject(new Error('Falta el ID de cliente de Google (Ajustes)'));
+    startRedirect(hasConsented()); // la página se va a Google; esta promesa no termina
+    return new Promise(() => {});
+  }
   if (!tokenClient) return Promise.reject(new Error('Falta el ID de cliente de Google (Ajustes)'));
   pending = new Promise((resolve, reject) => {
     tokenClient.callback = (resp) => {
